@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NexusMeet — Videoconferência (Até 10 Pessoas)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <style>
+    body { background: #111317; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; }
+    .mirror { transform: scaleX(-1); }
+  </style>
+</head>
+<body class="min-h-screen w-screen overflow-x-hidden">
+
+  <!-- TELA 1: LOBBY -->
+  <div id="lobbyScreen" class="min-h-screen flex flex-col lg:flex-row items-center justify-center p-4 lg:p-10 gap-8">
+    <div class="w-full max-w-xl">
+      <div class="relative aspect-video bg-[#1b1e24] rounded-2xl overflow-hidden border border-gray-800 flex items-center justify-center">
+        <video id="lobbyVideo" autoplay playsinline muted class="w-full h-full object-cover mirror hidden"></video>
+        <div id="lobbyFallback" class="flex flex-col items-center gap-2">
+          <div id="lobbyInitials" class="w-20 h-20 rounded-full bg-emerald-600 flex items-center justify-center text-2xl font-bold">VC</div>
+          <span class="text-xs text-gray-400">Câmera desligada ou sem permissão</span>
+        </div>
+        <div class="absolute bottom-4 flex gap-3 bg-black/70 px-4 py-2 rounded-full">
+          <button id="lobbyMicBtn" type="button" onclick="toggleLobbyMic()" class="w-10 h-10 rounded-full bg-gray-700 text-white"><i class="fa-solid fa-microphone"></i></button>
+          <button id="lobbyCamBtn" type="button" onclick="toggleLobbyCam()" class="w-10 h-10 rounded-full bg-gray-700 text-white"><i class="fa-solid fa-video"></i></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="w-full max-w-md bg-[#1b1e24] border border-gray-800 rounded-2xl p-6 flex flex-col gap-4">
+      <h1 class="text-xl font-bold text-white flex items-center gap-2">
+        <i class="fa-solid fa-video text-emerald-400"></i> NexusMeet (Até 10 Pessoas)
+      </h1>
+
+      <div>
+        <label class="text-xs text-gray-400">Seu nome</label>
+        <input id="userNameInput" type="text" placeholder="Digite seu nome" oninput="updateInitials()" class="w-full mt-1 bg-[#111317] border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-500" />
+      </div>
+
+      <div>
+        <label class="text-xs text-gray-400">Código da sala</label>
+        <div class="flex gap-2 mt-1">
+          <input id="roomCodeInput" type="text" oninput="syncUrl()" class="w-full bg-[#111317] border border-gray-700 rounded-xl px-3 py-2.5 text-sm font-mono uppercase text-white outline-none focus:border-emerald-500" />
+          <button type="button" onclick="newRoomCode()" class="px-3 bg-gray-800 hover:bg-gray-700 rounded-xl text-xs border border-gray-700" title="Gerar novo código"><i class="fa-solid fa-shuffle"></i></button>
+        </div>
+      </div>
+
+      <div id="statusMsg" class="hidden text-xs text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5"></div>
+
+      <button id="joinBtn" type="button" onclick="joinMeeting()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm cursor-pointer">
+        <i class="fa-solid fa-right-to-bracket mr-1"></i> Entrar na Reunião
+      </button>
+
+      <button type="button" onclick="copyLink()" class="w-full py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs border border-gray-700 cursor-pointer">
+        <i class="fa-solid fa-link text-emerald-400 mr-1"></i> <span id="copyBtnLabel">Copiar Link de Convite</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- TELA 2: REUNIÃO -->
+  <div id="meetingScreen" class="hidden h-screen w-screen flex flex-col">
+    <header class="h-14 px-4 bg-[#16191f] border-b border-gray-800 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2">
+        <span id="roomTitle" class="font-mono text-sm font-bold text-white">---</span>
+        <button type="button" onclick="copyLink()" class="text-xs bg-emerald-500/15 text-emerald-400 px-2.5 py-1 rounded-lg">Copiar Link</button>
+      </div>
+      <div class="flex items-center gap-3 text-xs">
+        <span id="roleTag" class="bg-gray-800 px-2.5 py-1 rounded-full text-gray-300">Conectado</span>
+        <span id="counterTag" class="bg-gray-800 px-2.5 py-1 rounded-full text-emerald-400 font-bold">1 / 10</span>
+      </div>
+    </header>
+
+    <main class="flex-1 flex overflow-hidden">
+      <div id="videoGrid" class="flex-1 p-3 grid grid-cols-1 gap-3 place-items-center overflow-hidden"></div>
+
+      <aside id="chatPanel" class="hidden w-80 bg-[#16191f] border-l border-gray-800 flex flex-col">
+        <div class="p-3 border-b border-gray-800 flex justify-between items-center text-xs font-bold">
+          <span>Chat da Sala</span>
+          <button type="button" onclick="toggleChat()"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div id="chatBox" class="flex-1 p-3 overflow-y-auto flex flex-col gap-2 text-xs"></div>
+        <form onsubmit="sendChat(event)" class="p-2 border-t border-gray-800 flex gap-2">
+          <input id="chatInput" type="text" placeholder="Mensagem..." class="flex-1 bg-[#111317] border border-gray-700 rounded-lg px-2.5 py-2 text-xs text-white outline-none" />
+          <button type="submit" class="px-3 bg-emerald-600 rounded-lg text-xs"><i class="fa-solid fa-paper-plane"></i></button>
+        </form>
+      </aside>
+    </main>
+
+    <footer class="h-20 bg-[#16191f] border-t border-gray-800 flex items-center justify-center gap-3 shrink-0">
+      <button id="micBtn" type="button" onclick="toggleMic()" class="w-12 h-12 rounded-full bg-gray-800 text-white"><i class="fa-solid fa-microphone"></i></button>
+      <button id="camBtn" type="button" onclick="toggleCam()" class="w-12 h-12 rounded-full bg-gray-800 text-white"><i class="fa-solid fa-video"></i></button>
+      <button id="screenBtn" type="button" onclick="toggleScreen()" class="w-12 h-12 rounded-full bg-gray-800 text-white"><i class="fa-solid fa-display"></i></button>
+      <button type="button" onclick="toggleChat()" class="w-12 h-12 rounded-full bg-gray-800 text-white"><i class="fa-solid fa-message"></i></button>
+      <button type="button" onclick="leaveCall()" class="px-5 h-12 rounded-full bg-red-600 text-white font-semibold text-sm"><i class="fa-solid fa-phone-slash mr-1"></i> Sair</button>
+    </footer>
+  </div>
+
+  <script>
+    const MAX_USERS = 10;
+    const ICE = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } };
+    let localStream = null, screenStream = null, micOn = true, camOn = true, sharing = false;
+    let peer = null, myId = null, myName = 'Convidado', roomCode = '', isHost = false;
+    const users = new Map();
+
+    function cleanCode(v) { return String(v || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24); }
+    function initials(n) { return (n || 'VC').trim().split(/\s+/).map(s => s[0]).join('').slice(0, 2).toUpperCase(); }
+    function updateInitials() { document.getElementById('lobbyInitials').textContent = initials(document.getElementById('userNameInput').value || 'VC'); }
+
+    function newRoomCode() {
+      const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const r = (n) => Array.from({ length: n }, () => c[Math.floor(Math.random() * c.length)]).join('');
+      document.getElementById('roomCodeInput').value = `${r(3)}-${r(4)}-${r(3)}`;
+      syncUrl();
+    }
+
+    function syncUrl() {
+      const code = cleanCode(document.getElementById('roomCodeInput').value);
+      if (code) {
+        const u = new URL(location.href);
+        u.searchParams.set('room', code);
+        history.replaceState({}, '', u);
+      }
+    }
+
+    function copyLink() {
+      syncUrl();
+      navigator.clipboard?.writeText(location.href);
+      const el = document.getElementById('copyBtnLabel');
+      if (el) { el.textContent = 'Link Copiado!'; setTimeout(() => el.textContent = 'Copiar Link de Convite', 2000); }
+    }
+
+    function dummyStream() {
+      const cv = document.createElement('canvas'); cv.width = 320; cv.height = 180;
+      const vt = cv.captureStream(1).getVideoTracks()[0]; vt.enabled = false;
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const at = ac.createMediaStreamDestination().stream.getAudioTracks()[0]; at.enabled = false;
+      return new MediaStream([vt, at]);
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      const qRoom = new URLSearchParams(location.search).get('room');
+      if (qRoom) document.getElementById('roomCodeInput').value = cleanCode(qRoom);
+      else newRoomCode();
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        const v = document.getElementById('lobbyVideo');
+        v.srcObject = localStream; v.classList.remove('hidden');
+        document.getElementById('lobbyFallback').classList.add('hidden');
+      } catch (e) {
+        localStream = dummyStream();
+        micOn = false; camOn = false;
+        updateLobbyUI();
+      }
+    });
+
+    function toggleLobbyMic() {
+      micOn = !micOn;
+      localStream?.getAudioTracks().forEach(t => t.enabled = micOn);
+      updateLobbyUI();
+    }
+
+    function toggleLobbyCam() {
+      camOn = !camOn;
+      localStream?.getVideoTracks().forEach(t => t.enabled = camOn);
+      document.getElementById('lobbyVideo').classList.toggle('hidden', !camOn);
+      document.getElementById('lobbyFallback').classList.toggle('hidden', camOn);
+      updateLobbyUI();
+    }
+
+    function updateLobbyUI() {
+      document.getElementById('lobbyMicBtn').className = `w-10 h-10 rounded-full text-white ${micOn ? 'bg-gray-700' : 'bg-red-600'}`;
+      document.getElementById('lobbyCamBtn').className = `w-10 h-10 rounded-full text-white ${camOn ? 'bg-gray-700' : 'bg-red-600'}`;
+    }
+
+    function showStatus(msg) {
+      const el = document.getElementById('statusMsg');
+      el.textContent = msg; el.classList.remove('hidden');
+    }
+
+    function joinMeeting() {
+      if (typeof Peer === 'undefined') return showStatus('Erro: PeerJS não carregou. Verifique sua internet.');
+      myName = document.getElementById('userNameInput').value.trim() || `Usuário ${Math.floor(100 + Math.random() * 900)}`;
+      roomCode = cleanCode(document.getElementById('roomCodeInput').value);
+      if (!roomCode) { newRoomCode(); roomCode = cleanCode(document.getElementById('roomCodeInput').value); }
+      syncUrl();
+
+      const btn = document.getElementById('joinBtn');
+      btn.disabled = true; btn.textContent = 'Conectando...';
+
+      const hostId = `nexusmeet-host-${roomCode}`;
+      const pHost = new Peer(hostId, ICE);
+
+      pHost.on('open', (id) => {
+        peer = pHost; myId = id; isHost = true;
+        startRoom();
+      });
+
+      pHost.on('error', (err) => {
+        if (err.type === 'unavailable-id') {
+          pHost.destroy();
+          const pGuest = new Peer(ICE);
+          pGuest.on('open', (id) => {
+            peer = pGuest; myId = id; isHost = false;
+            startRoom();
+            connectPeer(hostId);
+          });
+          pGuest.on('error', () => { showStatus('Erro ao conectar à sala.'); btn.disabled = false; btn.textContent = 'Entrar na Reunião'; });
+        } else {
+          showStatus('Erro de conexão com o servidor.'); btn.disabled = false; btn.textContent = 'Entrar na Reunião';
+        }
+      });
+    }
+
+    function startRoom() {
+      document.getElementById('lobbyScreen').classList.add('hidden');
+      document.getElementById('meetingScreen').classList.remove('hidden');
+      document.getElementById('roomTitle').textContent = roomCode;
+      document.getElementById('roleTag').textContent = isHost ? 'Anfitrião' : 'Convidado';
+
+      users.set('local', { id: 'local', name: myName, mic: micOn, cam: camOn, stream: localStream, local: true });
+      updateControlsUI();
+      renderGrid();
+
+      peer.on('connection', handleData);
+      peer.on('call', (call) => {
+        call.answer(sharing && screenStream ? screenStream : localStream);
+        handleCall(call);
+      });
+    }
+
+    function connectPeer(remoteId) {
+      if (!remoteId || remoteId === myId || users.has(remoteId) || users.size >= MAX_USERS) return;
+      const conn = peer.connect(remoteId, { reliable: true });
+      handleData(conn);
+      const call = peer.call(remoteId, sharing && screenStream ? screenStream : localStream);
+      if (call) handleCall(call);
+    }
+
+    function handleData(conn) {
+      const rid = conn.peer;
+      conn.on('open', () => {
+        if (isHost && users.size >= MAX_USERS && !users.has(rid)) { conn.send({ type: 'full' }); return; }
+        const u = ensureUser(rid); u.conn = conn;
+        conn.send({ type: 'info', name: myName, mic: micOn, cam: camOn });
+        if (isHost) {
+          const list = [];
+          users.forEach((v, k) => { if (k !== 'local' && k !== rid) list.push(k); });
+          conn.send({ type: 'peers', list });
+        }
+      });
+
+      conn.on('data', (d) => {
+        if (d.type === 'full') { alert('Sala cheia (máximo 10 pessoas).'); leaveCall(); }
+        if (d.type === 'info') {
+          const u = ensureUser(rid);
+          u.name = d.name; u.mic = d.mic; u.cam = d.cam;
+          renderGrid();
+        }
+        if (d.type === 'peers') d.list.forEach(id => connectPeer(id));
+        if (d.type === 'chat') addChat(d.sender, d.text, false);
+      });
+
+      conn.on('close', () => { users.delete(rid); renderGrid(); });
+      conn.on('error', () => { users.delete(rid); renderGrid(); });
+    }
+
+    function handleCall(call) {
+      const rid = call.peer;
+      const u = ensureUser(rid); u.call = call;
+      call.on('stream', (st) => { ensureUser(rid).stream = st; renderGrid(); });
+      call.on('close', () => { users.delete(rid); renderGrid(); });
+    }
+
+    function ensureUser(id) {
+      if (!users.has(id)) {
+        users.set(id, { id, name: 'Conectando...', mic: true, cam: true, stream: null, local: false });
+        renderGrid();
+      }
+      return users.get(id);
+    }
+
+    function broadcast(msg) {
+      users.forEach((u, k) => { if (k !== 'local' && u.conn?.open) u.conn.send(msg); });
+    }
+
+    function toggleMic() {
+      micOn = !micOn;
+      localStream?.getAudioTracks().forEach(t => t.enabled = micOn);
+      users.get('local').mic = micOn;
+      broadcast({ type: 'info', name: myName, mic: micOn, cam: camOn });
+      updateControlsUI(); renderGrid();
+    }
+
+    function toggleCam() {
+      camOn = !camOn;
+      localStream?.getVideoTracks().forEach(t => t.enabled = camOn);
+      users.get('local').cam = camOn;
+      broadcast({ type: 'info', name: myName, mic: micOn, cam: camOn });
+      updateControlsUI(); renderGrid();
+    }
+
+    async function toggleScreen() {
+      if (!sharing) {
+        try {
+          screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+          const track = screenStream.getVideoTracks()[0];
+          track.onended = () => { if (sharing) toggleScreen(); };
+          replaceTrack(track);
+          users.get('local').stream = screenStream; users.get('local').cam = true;
+          sharing = true; updateControlsUI(); renderGrid();
+        } catch (e) {}
+      } else {
+        screenStream?.getTracks().forEach(t => t.stop());
+        const camTrack = localStream?.getVideoTracks()[0];
+        if (camTrack) replaceTrack(camTrack);
+        users.get('local').stream = localStream; users.get('local').cam = camOn;
+        sharing = false; updateControlsUI(); renderGrid();
+      }
+    }
+
+    function replaceTrack(newTrack) {
+      users.forEach((u, k) => {
+        if (k !== 'local' && u.call?.peerConnection) {
+          const sender = u.call.peerConnection.getSenders().find(s => s.track?.kind === 'video');
+          if (sender) sender.replaceTrack(newTrack);
+        }
+      });
+    }
+
+    function updateControlsUI() {
+      document.getElementById('micBtn').className = `w-12 h-12 rounded-full text-white ${micOn ? 'bg-gray-800' : 'bg-red-600'}`;
+      document.getElementById('camBtn').className = `w-12 h-12 rounded-full text-white ${camOn ? 'bg-gray-800' : 'bg-red-600'}`;
+      document.getElementById('screenBtn').className = `w-12 h-12 rounded-full text-white ${sharing ? 'bg-emerald-600' : 'bg-gray-800'}`;
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById('videoGrid');
+      const total = users.size;
+      document.getElementById('counterTag').textContent = `${total} / ${MAX_USERS}`;
+
+      let cols = 'grid-cols-1';
+      if (total === 2) cols = 'grid-cols-1 md:grid-cols-2';
+      else if (total <= 4) cols = 'grid-cols-2';
+      else if (total <= 6) cols = 'grid-cols-2 md:grid-cols-3';
+      else cols = 'grid-cols-2 md:grid-cols-5';
+
+      grid.className = `flex-1 p-3 grid ${cols} gap-3 place-items-center overflow-hidden`;
+      grid.innerHTML = '';
+
+      users.forEach((u) => {
+        const card = document.createElement('div');
+        card.className = 'relative w-full h-full min-h-[140px] bg-[#1b1e24] rounded-2xl overflow-hidden border border-gray-800 flex items-center justify-center';
+
+        const showVid = u.stream && u.stream.getVideoTracks().length > 0 && (u.cam || (u.local && sharing));
+        if (showVid) {
+          const v = document.createElement('video');
+          v.autoplay = true; v.playsInline = true; v.muted = u.local; v.srcObject = u.stream;
+          v.className = `w-full h-full object-cover ${u.local && !sharing ? 'mirror' : ''}`;
+          card.appendChild(v);
+        } else {
+          if (!u.local && u.stream) {
+            const a = document.createElement('video');
+            a.autoplay = true; a.playsInline = true; a.srcObject = u.stream; a.className = 'hidden';
+            card.appendChild(a);
+          }
+          const av = document.createElement('div');
+          av.className = 'w-16 h-16 rounded-full bg-emerald-600 flex items-center justify-center text-xl font-bold';
+          av.textContent = initials(u.name);
+          card.appendChild(av);
+        }
+
+        const bar = document.createElement('div');
+        bar.className = 'absolute bottom-2 left-2 right-2 flex justify-between items-center text-xs';
+        bar.innerHTML = `<span class="bg-black/60 px-2.5 py-1 rounded-lg">${u.name} ${u.local ? '(Você)' : ''}</span>
+          <span class="w-7 h-7 rounded-full ${u.mic ? 'bg-black/60 text-emerald-400' : 'bg-red-600 text-white'} flex items-center justify-center">
+            <i class="fa-solid ${u.mic ? 'fa-microphone' : 'fa-microphone-slash'}"></i>
+          </span>`;
+        card.appendChild(bar);
+        grid.appendChild(card);
+      });
+    }
+
+    function toggleChat() { document.getElementById('chatPanel').classList.toggle('hidden'); }
+    function sendChat(e) {
+      e.preventDefault();
+      const inp = document.getElementById('chatInput');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      addChat(myName, txt, true);
+      broadcast({ type: 'chat', sender: myName, text: txt });
+      inp.value = '';
+    }
+    function addChat(sender, text, me) {
+      const box = document.getElementById('chatBox');
+      const d = document.createElement('div');
+      d.className = `p-2 rounded-xl max-w-[85%] ${me ? 'bg-emerald-600 self-end' : 'bg-gray-800 self-start'}`;
+      d.innerHTML = `<div class="text-[10px] opacity-75">${sender}</div><div>${text}</div>`;
+      box.appendChild(d); box.scrollTop = box.scrollHeight;
+    }
+
+    function leaveCall() {
+      localStream?.getTracks().forEach(t => t.stop());
+      screenStream?.getTracks().forEach(t => t.stop());
+      peer?.destroy();
+      location.reload();
+    }
+  </script>
+</body>
+</html>
